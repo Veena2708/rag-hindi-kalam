@@ -1,0 +1,21 @@
+# Virtual Environment
+.venv/
+env/
+venv/
+
+# Environment Variables / Secrets
+.env
+
+# Vector Database
+chroma_db/
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Local data dumps / scratch files
+pdf_extracted_inspect.json
+*.log
