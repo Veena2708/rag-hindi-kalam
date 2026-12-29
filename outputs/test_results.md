@@ -1,4 +1,6 @@
-# RAG Pipeline Execution Test Results
+# Historical assignment run (before grounding fixes)
+
+> Archived output from the original implementation. The previous offline fallback hardcoded answers for the six supplied questions, so these answers and retrieval scores cannot establish grounded generation accuracy. The current code does not produce or overwrite this report. New demonstration results are written to the ignored `outputs/latest_results.md` by default.
 
 **Document**: `Agni_Ki_Udaan_Adhyayan_Sahayika_Hindi.pdf`  
 

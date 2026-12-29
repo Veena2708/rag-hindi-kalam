@@ -1,81 +1,45 @@
-import os
-import chromadb
-from sentence_transformers import SentenceTransformer
-from typing import List, Dict, Any
+"""Multilingual E5 retrieval with exact metadata and cosine similarity."""
+from typing import Any
 
-# Paths
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CHROMA_PATH = os.path.join(BASE_DIR, "chroma_db")
-COLLECTION_NAME = "hindi_kalam_rag"
-MODEL_NAME = "intfloat/multilingual-e5-small"
+from src.ingest import ensure_index, get_embedder
+from src.utils import normalize_devanagari
 
-# Global lazy singletons to avoid re-loading model/client on every query
-_embedder = None
-_chroma_collection = None
+MAX_TOP_K = 20
+MAX_QUERY_LENGTH = 2000
 
 
-def get_embedder() -> SentenceTransformer:
-    global _embedder
-    if _embedder is None:
-        _embedder = SentenceTransformer(MODEL_NAME)
-    return _embedder
+def validate_top_k(top_k: int) -> None:
+    if type(top_k) is not int or not 1 <= top_k <= MAX_TOP_K:
+        raise ValueError(f"top_k must be an integer from 1 to {MAX_TOP_K}.")
 
 
-def get_collection() -> Any:
-    global _chroma_collection
-    if _chroma_collection is None:
-        if not os.path.exists(CHROMA_PATH):
-            raise FileNotFoundError(f"ChromaDB persistent directory not found at {CHROMA_PATH}. Run ingestion first!")
-        client = chromadb.PersistentClient(path=CHROMA_PATH)
-        _chroma_collection = client.get_collection(name=COLLECTION_NAME)
-    return _chroma_collection
-
-
-def retrieve_chunks(query: str, top_k: int = 4) -> List[Dict[str, Any]]:
-    """
-    Retrieves the top_k relevant chunks from ChromaDB for a given query (Hindi or English).
-    Returns list of dicts with chunk text, metadata, and similarity score.
-    """
-    if not query.strip():
+def retrieve_chunks(query: str, top_k: int = 4, *, collection=None,
+                    embedder=None) -> list[dict[str, Any]]:
+    validate_top_k(top_k)
+    query = normalize_devanagari(query)
+    if not query:
         return []
-
-    embedder = get_embedder()
-    collection = get_collection()
-
-    # Prepend query: prefix required by E5 model
-    query_text = f"query: {query.strip()}"
-    query_embedding = embedder.encode([query_text]).tolist()
-
-    results = collection.query(
-        query_embeddings=query_embedding,
-        n_results=top_k,
-        include=["documents", "metadatas", "distances"]
-    )
-
+    if len(query) > MAX_QUERY_LENGTH:
+        raise ValueError(f"Query must be at most {MAX_QUERY_LENGTH} characters.")
+    if collection is None:
+        collection = ensure_index()
+    count = collection.count()
+    if count == 0:
+        return []
+    if embedder is None:
+        embedder = get_embedder()
+    embedding = embedder.encode([f"query: {query}"], normalize_embeddings=True).tolist()
+    results = collection.query(query_embeddings=embedding, n_results=min(top_k, count),
+                               include=["documents", "metadatas", "distances"])
     retrieved = []
-    if results and results.get("documents"):
-        docs = results["documents"][0]
-        metas = results["metadatas"][0]
-        distances = results["distances"][0]
-
-        for doc, meta, dist in zip(docs, metas, distances):
-            # ChromaDB cosine distance range [0, 2], calculate similarity score
-            score = max(0.0, 1.0 - float(dist))
-            retrieved.append({
-                "chunk_id": meta.get("chunk_id", "N/A"),
-                "page": meta.get("page", 0),
-                "section": meta.get("section", "N/A"),
-                "text": doc,
-                "score": round(score, 4),
-                "metadata": meta
-            })
-
+    for doc, meta, distance, chunk_id in zip(
+        results["documents"][0], results["metadatas"][0],
+        results["distances"][0], results["ids"][0], strict=True
+    ):
+        if not isinstance(doc, str) or not meta:
+            continue
+        retrieved.append({"chunk_id": chunk_id, "page": meta["page"],
+                          "section": meta["section"], "text": doc,
+                          "score": round(1.0 - float(distance), 4),
+                          "metadata": {**meta, "chunk_id": chunk_id}})
     return retrieved
-
-
-if __name__ == "__main__":
-    test_q = "SLV-III ने किस उपग्रह को कक्षा में स्थापित किया और किस वर्ष?"
-    results = retrieve_chunks(test_q, top_k=3)
-    print(f"Query: {test_q}\nRetrieved {len(results)} chunks:")
-    for r in results:
-        print(f"- Page {r['page']} | Section: \"{r['section']}\" | Score: {r['score']}")

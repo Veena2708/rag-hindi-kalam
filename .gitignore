@@ -5,6 +5,8 @@ venv/
 
 # Environment Variables / Secrets
 .env
+.env.*
+!.env.example
 
 # Vector Database
 chroma_db/
@@ -19,3 +21,7 @@ __pycache__/
 # Local data dumps / scratch files
 pdf_extracted_inspect.json
 *.log
+
+
+# Generated demonstration reports
+outputs/latest_results.md
