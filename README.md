@@ -1,140 +1,133 @@
-# Hindi RAG Pipeline over Dr. A.P.J. Abdul Kalam Study Guide
+# Hindi RAG — A.P.J. Abdul Kalam Study Guide
 
-An end-to-end Python Retrieval-Augmented Generation (RAG) system built for the **MegaMindz AI Solutions Internship Screening Assignment (Level 1)**.
+A bilingual document-question-answering prototype built in Python for the MegaMindz AI Solutions internship screening assignment (Level 1). It indexes a Hindi study-guide PDF, retrieves relevant passages for Hindi or English questions, and optionally uses Gemini to produce a cited answer.
 
-This pipeline ingests the supplied Hindi PDF document (`Agni_Ki_Udaan_Adhyayan_Sahayika_Hindi.pdf`), performs Devanagari Unicode normalization, chunks the content with section and page metadata preservation, indexes chunk embeddings in ChromaDB, and performs cross-lingual (English/Hindi) vector retrieval with strictly grounded generation and automatic source citations.
+**Tech stack:** Python · PyMuPDF · SentenceTransformers · multilingual E5 · ChromaDB · Google Gemini (optional)
 
----
+## What it demonstrates
 
-## 1. Architecture Flow
+- Unicode-aware Hindi text extraction and page/section metadata.
+- Paragraph-first, bounded character chunking with overlap at word or sentence boundaries where possible.
+- Cross-lingual semantic retrieval using multilingual E5 query/passage prefixes and normalized embeddings.
+- Versioned local vector indexes keyed by PDF content and pipeline settings, with partial-index recovery.
+- Optional LLM responses with numbered references; a transparent extractive mode without a generation API key.
+- A CLI for individual questions and the six original assignment questions.
 
-```text
-PDF Document (Agni_Ki_Udaan_Adhyayan_Sahayika_Hindi.pdf)
-  │
-  ▼
-PyMuPDF Text & Page Extraction
-  │
-  ▼
-Devanagari Unicode Normalization (NFC) & Artifact Cleaning
-  │
-  ▼
-Section-Aware & Paragraph Chunking (preserves page, section, chunk_id)
-  │
-  ▼
-Multilingual Vector Embeddings (intfloat/multilingual-e5-small)
-  │
-  ▼
-Persistent Local Vector Storage (ChromaDB)
-  │
-  ▼
-Top-K Cross-Lingual Vector Retrieval (Hindi/English Query -> Hindi Chunks)
-  │
-  ▼
-Strictly Grounded LLM Generation (Gemini 2.5 Flash / Fallback Context Mode)
-  │
-  ▼
-Output: Grounded Answer + Automatic Metadata-Driven Citations
+## Architecture
+
+```mermaid
+flowchart TD
+    A[Hindi PDF] --> B[Page extraction and NFC normalization]
+    B --> C[Page-aware chunks with source metadata]
+    C --> D[Multilingual E5 embeddings]
+    D --> E[(Local ChromaDB cosine index)]
+    Q[Hindi or English question] --> R[E5 query embedding]
+    R --> E
+    E --> S[Top-k retrieved passages]
+    S --> G[Optional Gemini generation]
+    S --> F[Local excerpt mode]
+    G --> V[Source-number validation]
+    V --> O[Response and retrieved source metadata]
+    F --> O
 ```
 
----
+The index uses 500-character windows with up to 100 characters of overlap within long paragraphs. Page references are one-based physical PDF pages. Section names are inferred from headings, not a fully parsed document outline. Similarity scores are cosine similarities, not probabilities or measures of answer correctness.
 
-## 2. Key Design Decisions
+## Quick start
 
-### Chunking Strategy
-- **Chunk Size**: ~500 characters (~100–150 words).
-- **Chunk Overlap**: ~100 characters (~20 words).
-- **Boundary Strategy**: Paragraph-first (`\n\n`) split with secondary sentence splitting on Hindi danda (`।`) and periods.
-- **Why**: The document contains structured sections and standalone paragraphs. A ~500 character chunk window captures full semantic facts (e.g., an entire award entry, launch event, or timeline node) without diluting vector embeddings.
+Use Python 3.10–3.12 (the lightweight regression suite was run with Python 3.12). The full stack requires compatible PyTorch/ChromaDB wheels and network access for initial dependency and multilingual model downloads.
 
-### Why ChromaDB?
-- Lightweight, zero-config embedded vector database running locally in Python.
-- Fast HNSW index construction with native persistence to disk (`./chroma_db`).
-- Avoids external Docker containers or cloud cluster setups required by production vector stores like Qdrant/Weaviate for a single-document local assignment.
+```bash
+git clone https://github.com/Veena2708/rag-hindi-kalam.git
+cd rag-hindi-kalam
+python -m venv .venv
+```
 
-### Hindi Devanagari Handling
-- **Unicode Normalization**: Applied `unicodedata.normalize("NFC", text)` across all extracted text to harmonize Devanagari ligatures and composite glyphs.
-- **Sentence Preservation**: Explicitly handles the Hindi full-stop danda (`।`) as a sentence boundary.
-- **Artifact Cleaning**: Strips zero-width non-joiners (`\u200b`, `\u200c`) and line-break artifacts without damaging legitimate Hindi word boundaries.
-- **UTF-8 Encoding**: Explicitly enforced across Python files and I/O streams for cross-platform compatibility on Windows/Linux.
+Activate the environment:
 
-### Multilingual & Cross-Lingual Retrieval
-- **Model**: `intfloat/multilingual-e5-small` (SentenceTransformers).
-- **E5 Prefix Standard**: Uses `passage: ` prefix for indexing chunks and `query: ` prefix for user queries.
-- **Cross-Lingual Capability**: Enables English queries (e.g., *"Which institution did Kalam attend to study aeronautical engineering?"*) to map directly to Hindi text chunks (*"एमआईटी, चेन्नई में वैमानिकी इंजीनियरिंग का अध्ययन"*).
+- **Windows PowerShell:** `.venv\Scripts\Activate.ps1`
+- **Linux/macOS:** `source .venv/bin/activate`
 
-### Grounding & Citations
-- **Strict Prompting**: Enforces strict grounding rules — the model must answer ONLY using supplied context and admit when information is missing.
-- **Automatic Citations**: Citations are generated programmatically directly from ChromaDB chunk metadata (`page`, `section`, `chunk_id`, `score`), guaranteeing zero hallucination in source attribution.
+```bash
+python -m pip install -r requirements.txt
+python main.py --offline --query "कलाम को भारत रत्न किस वर्ष प्राप्त हुआ?"
+python main.py --offline --query "Which institution did Kalam attend?"
+```
 
----
+The first query automatically builds the local index. Subsequent runs reuse it if the source PDF, chunking settings and index version are unchanged.
 
-## 3. Mandatory Test Results Summary
+To index explicitly, run `python -m src.ingest`. To use another local text-based PDF, provide `--pdf path/to/document.pdf --index-dir path/to/index`. Use only documents you have permission to process.
 
-The system successfully answers all 6 mandatory test queries with top-k vector retrieval precision:
+### Optional Gemini generation
 
-1. **SLV-III Launch**: Rohini-1 satellite in lower earth orbit on 18 July 1980 (*Page 20, Section 18 / Page 8, Section 6*).
-2. **Bharat Ratna Year**: 1997 (*Page 16, Section 14*).
-3. **Pokhran-II Role**: Scientific Adviser to Defence Minister & Head of DRDO (*Page 10, Section 8*).
-4. **Aeronautical Engineering Institution**: Madras Institute of Technology (MIT), Chennai (*Page 6, Section 4*).
-5. **Autobiography Co-author & Year**: Co-written with scientist Arun Tiwari, published in 1999 (*Page 3, Section 1*).
-6. **2015 Passing Details**: Passed away on July 27, 2015, in Shillong, Meghalaya, due to cardiac arrest while lecturing at IIM Shillong (*Page 15, Section 13*).
+Copy `.env.example` to `.env` and set `GEMINI_API_KEY`. The default model is `gemini-2.5-flash` (configurable via `GEMINI_MODEL`; requires access to that model).
 
----
+```bash
+python main.py --query "Who co-wrote the autobiography?"
+```
 
-## 4. Limitations & Future Improvements
+Gemini receives the question and retrieved document excerpts. Use `--offline` if you do not want the application to send those data to Gemini. Offline refers to generation; the embedding model must already be downloaded for fully disconnected use. Never commit API keys.
 
-### Limitations
-- **PDF Layout**: PyMuPDF extracts table text line-by-line. While functional for this document, complex multi-column nested tables may lose cell column alignment.
-- **Section Heading Heuristics**: Relies on regex patterns (`r'^\d+\s*·'`).
+### Six-question demonstration
 
-### Next Steps / Future Enhancements
-1. **Hybrid Retrieval**: Combine dense semantic embeddings with sparse BM25 keyword search (Reciprocal Rank Fusion).
-2. **Reranking**: Add a cross-encoder model (e.g., `BAAI/bge-reranker-large`) to re-score top-20 retrieved chunks.
-3. **Structured Table Parsing**: Integrate `pdfplumber` or `camelot` to extract PDF tables explicitly as JSON schema structures.
+```bash
+python main.py --offline
+python main.py --top-k 4 --output outputs/latest_results.md
+```
 
----
+The generated report records the output mode, evidence, and retrieved sources. It is a qualitative demonstration, **not an accuracy benchmark**. The default report is gitignored. The original assignment output in [outputs/test_results.md](outputs/test_results.md) is explicitly historical: the previous fallback used hardcoded assignment answers and therefore cannot establish grounded generation performance.
 
-## 5. How to Run locally
+## Output modes and grounding
 
-### Prerequisites
-- Python 3.10 / 3.11 / 3.12
+| Mode | Meaning |
+| --- | --- |
+| `retrieved_excerpt` | Literal top-ranked passage, in its original document language. Not a verified answer or translation. Used without Gemini, with `--offline`, or on provider/validation failure. |
+| `gemini` | Generated answer with in-range numbered source references. |
+| `gemini_abstained` | Model reports that the retrieved context does not contain the requested information. |
+| `no_sources` | No retrieved passages; the system abstains. |
 
-### Installation & Setup
+Each retrieved source includes its page, inferred section, chunk ID and cosine similarity. The report distinguishes referenced sources from other retrieved passages. Citation-number validation does not establish that the model's claims are entailed by the cited passage. No hardcoded question-answer shortcuts are used.
 
-1. **Clone/Navigate to Project Folder**:
-   ```bash
-   cd rag-hindi-kalam
-   ```
+## Project structure
 
-2. **Create & Activate Virtual Environment**:
-   ```bash
-   # Windows (PowerShell)
-   python -m venv .venv
-   .venv\Scripts\activate
+```text
+rag-hindi-kalam/
+├── data/                     # Existing assignment PDF
+├── src/
+│   ├── ingest.py             # Extraction, chunking, fingerprints and local indexing
+│   ├── retrieve.py           # E5 query embedding and cosine search
+│   ├── generate.py           # Optional Gemini and literal excerpt fallback
+│   ├── rag_pipeline.py       # Orchestration and response metadata
+│   └── utils.py              # Unicode cleaning and source formatting
+├── tests/test_rag.py         # Lightweight regression tests
+├── outputs/test_results.md   # Archived original assignment run
+├── main.py                   # CLI
+├── requirements.txt          # Full runtime dependencies
+├── requirements-test.txt     # Lightweight test dependency
+└── .env.example              # Optional configuration
+```
 
-   # Linux/macOS
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
+## Testing
 
-3. **Install Dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests -v
+```
 
-4. **Environment Variables (Optional)**:
-   Copy `.env.example` to `.env` and set your API key if you wish to run with Google Gemini LLM API:
-   ```bash
-   cp .env.example .env
-   ```
-   *(If `.env` is omitted or key is missing, the system automatically falls back to context-grounded response mode).*
+The 13 regression tests exercise bounded chunking, preserving Hindi joiners, genuine synthetic PDF extraction with PyMuPDF, index reuse and invalidation using a fake store, Unicode query handling, E5 prefix/normalization arguments, retrieval limits, cosine-score conversion, fallback behavior, provider failure, abstention and source-reference validation. The model, ChromaDB and Gemini are mocked in this suite; no API key or model download is required.
 
-5. **Run Document Ingestion**:
-   ```bash
-   python -m src.ingest
-   ```
+Actual cross-lingual retrieval quality and live Gemini generation on the assignment PDF still require a full integration run. No new accuracy, latency, precision or recall metrics are claimed.
 
-6. **Run Main Evaluation Suite (All 6 Test Queries)**:
-   ```bash
-   python main.py
-   ```
+## Limitations and next steps
+
+- The input must have extractable text; scanned PDFs need OCR and complex tables may lose structure.
+- Section detection and character-based chunking are heuristics; they are not token-aware or fully layout-aware.
+- Similarity does not establish relevance; out-of-domain queries can return unrelated excerpts. Offline excerpts are not synthesized answers.
+- LLM prompting and source-number checks do not guarantee factual grounding or prevent all prompt injection.
+- Local index maintenance is designed for a single process, not concurrent production writes. Older document versions remain on disk; delete the local index directory if you want to rebuild all collections.
+- Dependency versions are minimums rather than a locked environment. Full runtime compatibility is not independently validated by the lightweight tests.
+- Next: annotated multilingual relevance judgments, Recall@k/MRR, answer-support checks, out-of-domain evaluation, hybrid retrieval and reranking.
+
+## Attribution
+
+Built as an internship screening prototype. The existing study-guide PDF is retained from the assignment repository; its inclusion does not grant redistribution rights. Confirm permission before redistributing the document.

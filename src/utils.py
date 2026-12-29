@@ -5,7 +5,7 @@ from typing import List, Dict, Any
 
 def normalize_devanagari(text: str) -> str:
     """
-    Applies Unicode NFC normalization to Devanagari text and strips zero-width/control characters.
+    Applies Unicode NFC normalization to Devanagari text and removes extraction controls while preserving meaningful joiners.
     """
     if not text:
         return ""
@@ -13,8 +13,8 @@ def normalize_devanagari(text: str) -> str:
     # Apply NFC Unicode normalization as per assignment instructions
     norm = unicodedata.normalize("NFC", text)
     
-    # Clean zero-width non-joiner, joiner, byte-order mark, and control characters
-    norm = re.sub(r'[\u200b\u200c\u200d\ufeff\x00-\x08\x0b\x0c\x0e-\x1f]', '', norm)
+    # Preserve ZWNJ/ZWJ, which can affect Devanagari shaping.
+    norm = re.sub(r'[\u200b\ufeff\x00-\x08\x0b\x0c\x0e-\x1f]', '', norm)
     
     return norm.strip()
 
@@ -40,25 +40,16 @@ def clean_extracted_text(text: str) -> str:
     return cleaned
 
 
-def format_citations(retrieved_chunks: List[Dict[str, Any]]) -> str:
-    """
-    Automatically formats source citations from chunk metadata.
-    Does NOT hallucinate citations; uses exact page, section, chunk_id, and score.
-    """
+def format_citations(retrieved_chunks: List[Dict[str, Any]], cited_indices=()) -> str:
+    """List retrieved sources; label which source numbers the answer referenced."""
     if not retrieved_chunks:
         return "No sources available."
-
-    formatted_sources = ["Sources:"]
+    formatted_sources = ["Retrieved sources (cosine similarity; not confidence):"]
     for idx, item in enumerate(retrieved_chunks, start=1):
-        meta = item.get("metadata", {})
-        page = meta.get("page", "N/A")
-        section = meta.get("section", "N/A")
-        chunk_id = meta.get("chunk_id", item.get("id", "N/A"))
-        score = item.get("score", None)
-
-        score_str = f"{score:.4f}" if isinstance(score, float) else "N/A"
+        meta = item["metadata"]
+        status = "referenced" if idx in cited_indices else "retrieved only"
         formatted_sources.append(
-            f"[{idx}] page: {page} | section: \"{section}\" | chunk_id: {chunk_id} | score: {score_str}"
+            f"[{idx}] page: {meta['page']} | section: {meta['section']} | "
+            f"chunk_id: {meta['chunk_id']} | score: {item['score']:.4f} | {status}"
         )
-
     return "\n".join(formatted_sources)

@@ -1,0 +1,2 @@
+# No embedding model, vector database service or generation API needed.
+pymupdf>=1.24.0
